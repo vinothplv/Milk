@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Milk Collection Tracker</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; max-width: 700px; margin: 20px auto; padding: 15px; background: #f4f6f8; color: #222; }
+    h2 { text-align: center; color: #2c3e50; }
+    .form-box { background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    input { width: 100%; padding: 8px; margin: 6px 0; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; }
+    button { background: #27ae60; color: white; border: none; padding: 10px 15px; border-radius: 4px; cursor: pointer; width: 100%; font-size: 16px; margin-top: 8px; }
+    button:hover { background: #219150; }
+    .csv { background: #2c3e50; margin: 15px 0; }
+    .csv:hover { background: #1f2d3a; }
+    .del { background: #c0392b; width: auto; padding: 4px 9px; margin: 0; font-size: 14px; }
+    .del:hover { background: #a93226; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; background: white; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    th { background: #2c3e50; color: white; }
+    .summary { margin-top: 15px; font-weight: bold; font-size: 18px; text-align: right; color: #2c3e50; }
+  </style>
+</head>
+<body>
+
+  <h2>Daily Milk Collection Tracker (₹36/L)</h2>
+
+  <form class="form-box" id="entryForm">
+    <label for="custName">Customer Name:</label>
+    <input type="text" id="custName" placeholder="Enter customer name" required>
+
+    <label for="date">Date:</label>
+    <input type="date" id="date" required>
+
+    <label for="liters">Milk (in Liters):</label>
+    <input type="number" id="liters" step="0.01" min="0.01" placeholder="e.g., 2.5" required>
+
+    <button type="submit">Add Entry</button>
+  </form>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Date</th><th>Liters</th><th>Total Cost (₹)</th><th></th></tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div class="summary">
+    Total Entries: <span id="totalEntries">0</span> |
+    Total Liters: <span id="totalLiters">0</span> L |
+    Grand Total: ₹<span id="grandTotal">0</span>
+  </div>
+
+  <button class="csv" id="csvBtn">Download CSV</button>
+
+  <script>
+    const PRICE_PER_LITER = 36;
+    const KEY = 'milkRecords';
+    const $ = id => document.getElementById(id);
+
+    let records = [];
+    try { records = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+
+    // Local date (not UTC), so early-morning entries get the right day
+    function today() {
+      const d = new Date();
+      return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    }
+    $('date').value = today();
+
+    function save() {
+      try { localStorage.setItem(KEY, JSON.stringify(records)); }
+      catch (e) { alert('Could not save on this device. Download the CSV to keep your data.'); }
+    }
+
+    $('entryForm').addEventListener('submit', e => {
+      e.preventDefault();
+      const name = $('custName').value.trim();
+      const date = $('date').value;
+      const liters = parseFloat($('liters').value);
+      if (!name || !date || !(liters > 0)) {
+        alert('Please enter a valid name, date, and liters.');
+        return;
+      }
+      records.push({ name, date, liters, totalCost: liters * PRICE_PER_LITER });
+      save();
+      render();
+      $('custName').value = '';
+      $('liters').value = '';
+      $('custName').focus();
+    });
+
+    function render() {
+      $('rows').textContent = '';
+      let liters = 0, total = 0;
+      records.forEach((r, i) => {
+        liters += r.liters;
+        total += r.totalCost;
+        const tr = $('rows').insertRow();
+        [r.name, r.date, r.liters.toFixed(2), '₹' + r.totalCost.toFixed(2)]
+          .forEach(v => tr.insertCell().textContent = v);
+        const b = document.createElement('button');
+        b.className = 'del';
+        b.textContent = '✕';
+        b.title = 'Delete entry';
+        b.onclick = () => {
+          if (confirm('Delete this entry?')) { records.splice(i, 1); save(); render(); }
+        };
+        tr.insertCell().appendChild(b);
+      });
+      $('totalEntries').textContent = records.length;
+      $('totalLiters').textContent = liters.toFixed(2);
+      $('grandTotal').textContent = total.toFixed(2);
+    }
+
+    // Quote text safely and stop names being read as Excel formulas
+    function csvText(s) {
+      if (/^[=+\-@]/.test(s)) s = "'" + s;
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+
+    $('csvBtn').addEventListener('click', () => {
+      if (!records.length) { alert('No entries to download yet.'); return; }
+      const lines = ['Name,Date,Liters,Total Cost (Rs)'];
+      let liters = 0, total = 0;
+      records.forEach(r => {
+        liters += r.liters;
+        total += r.totalCost;
+        lines.push([csvText(r.name), r.date, r.liters.toFixed(2), r.totalCost.toFixed(2)].join(','));
+      });
+      lines.push(['Total', '', liters.toFixed(2), total.toFixed(2)].join(','));
+
+      const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'milk-records-' + today() + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+
+    render();
+  </script>
+
+</body>
+</html>
