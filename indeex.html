@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily Milk Collection Tracker</title>
+<meta name="claude:search" content="A milk collection tracker. Enter customer, date and liters, see totals by customer, and download one day or all days as CSV.">
+<style>
+  body { color-scheme: light; font-family: Arial, sans-serif; max-width: 850px; margin: 20px auto; padding: 0 15px; background: #f4f8fb; color: #1d2b36; }
+  .box { background: #fff; padding: 15px; border-radius: 6px; border: 1px solid #d5e0e8; display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; flex: 1 1 140px; }
+  input, button { padding: 9px; font-size: 15px; border: 1px solid #bbc; border-radius: 4px; }
+  button { background: #17663a; color: #fff; border: 0; cursor: pointer; font-weight: bold; }
+  .blue { background: #0b5cad; }
+  .red { background: #b3261e; margin-top: 20px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  th, td { border: 1px solid #d5e0e8; padding: 8px; text-align: left; white-space: nowrap; }
+  th { background: #0b5cad; color: #fff; }
+  tfoot td { font-weight: bold; background: #e8eef3; }
+</style>
+</head>
+<body>
+<h2>Daily Milk Collection</h2>
+<p id="msg" role="status" style="position:sticky;top:0;background:#fff3c4;color:#1d2b36;padding:0 8px"></p>
+
+<form class="box" id="form">
+  <label>Customer name <input id="custName" required></label>
+  <label>Date <input type="date" id="date" required></label>
+  <label>Liters <input type="number" id="liters" step="0.1" min="0.1" required></label>
+  <label>Rate (Rs 35–45) <input type="number" id="rate" step="0.5" min="35" max="45" value="36" required></label>
+  <button>Add entry</button>
+</form>
+
+<h3>Download CSV</h3>
+<div class="box">
+  <label>Day <input type="date" id="day"></label>
+  <button class="blue" id="dayBtn">Download this day</button>
+  <button class="blue" id="allBtn">Download all days</button>
+</div>
+
+<h3>Collection entries</h3>
+<div class="scroll"><table>
+  <thead><tr><th>#</th><th>Customer</th><th>Date</th><th>Liters</th><th>Rate</th><th>Total (Rs)</th></tr></thead>
+  <tbody id="entries"></tbody>
+  <tfoot><tr><td colspan="3">Grand total</td><td id="gl"></td><td></td><td id="gt"></td></tr></tfoot>
+</table></div>
+
+<h3>Summary by customer</h3>
+<div class="scroll"><table>
+  <thead><tr><th>Customer</th><th>Days</th><th>Liters</th><th>Total (Rs)</th></tr></thead>
+  <tbody id="summary"></tbody>
+</table></div>
+
+<button class="red" id="clearBtn">Clear all</button>
+
+<script>
+const $ = id => document.getElementById(id);
+const say = t => { $('msg').textContent = t; };
+let downloads = null;
+const ready = window.claude ? claude.use('downloads').then(d => downloads = d) : Promise.resolve();
+const now = new Date();
+const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+$('date').value = $('day').value = today;
+
+let records = [];
+try { records = JSON.parse(localStorage.getItem('milkRecords')) || []; } catch (e) {}
+const save = () => { try { localStorage.setItem("milkRecords", JSON.stringify(records)); } catch (e) { say("This browser did not save the data. Download the CSV before closing."); } };
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render() {
+  const people = {};
+  let liters = 0, total = 0;
+  $('entries').innerHTML = records.map((r, i) => {
+    liters += r.liters; total += r.total;
+    const p = people[r.name.toLowerCase()] ||= { name: r.name, days: new Set(), liters: 0, total: 0 };
+    p.days.add(r.date); p.liters += r.liters; p.total += r.total;
+    return `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${r.date}</td><td>${r.liters.toFixed(2)}</td><td>${r.rate.toFixed(2)}</td><td>${r.total.toFixed(2)}</td></tr>`;
+  }).join('');
+  $('summary').innerHTML = Object.values(people).map(p =>
+    `<tr><td>${esc(p.name)}</td><td>${p.days.size}</td><td>${p.liters.toFixed(2)}</td><td>${p.total.toFixed(2)}</td></tr>`).join('');
+  $('gl').textContent = liters.toFixed(2);
+  $('gt').textContent = total.toFixed(2);
+}
+
+function download(rows, filename) {
+  if (!rows.length) return say('No entries to download.');
+  // Quote each value; stop spreadsheet apps reading names as formulas
+  const cell = v => '"' + String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
+  const sum = key => rows.reduce((s, r) => s + r[key], 0).toFixed(2);
+  const data = [
+    ['Customer', 'Date', 'Liters', 'Rate (Rs)', 'Total (Rs)'],
+    ...rows.map(r => [r.name, r.date, r.liters, r.rate, r.total.toFixed(2)]),
+    ['Grand total', '', sum('liters'), '', sum('total')]
+  ];
+  const csv = '\uFEFF' + data.map(row => row.map(cell).join(',')).join('\r\n');
+  if (!downloads) return say('Download is not available here yet. Try again in a moment, or open the page while signed in.');
+  downloads.save({ filename, data: csv })
+    .then(() => say('Saved ' + filename))
+    .catch(() => say('The file was not saved. Tap the button to try again.'));
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const name = $('custName').value.trim();
+  if (!name) return;
+  const liters = +$('liters').value, rate = +$('rate').value, date = $('date').value;
+  records.push({ name, date, liters, rate, total: liters * rate });
+  say('Entry added'); save(); render();
+  $('day').value = date;
+  $('liters').value = $('custName').value = '';
+  $('custName').focus();
+};
+$('dayBtn').onclick = () => download(records.filter(r => r.date === $('day').value), `milk-${$('day').value}.csv`);
+$('allBtn').onclick = () => download(records, 'milk-all-days.csv');
+$('clearBtn').onclick = () => {
+  if ($('clearBtn').textContent === 'Clear all') { $('clearBtn').textContent = 'Tap again to delete everything'; return; }
+  records = []; save(); render(); $('clearBtn').textContent = 'Clear all';
+};
+render();
+</script>
+</body>
+</html>
